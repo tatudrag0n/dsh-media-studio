@@ -415,6 +415,11 @@ function sfxTool(ctx, options, sfx, cache, helpers) {
 // write_lyrics
 // ---------------------------------------------------------------------------
 
+/** Escape a Markdown table cell: backslash and pipe, in one pass. */
+function escapeTableCell(value) {
+  return String(value ?? '').replace(/[\\|]/gu, (character) => `\\${character}`);
+}
+
 /** `write_lyrics`: write a lyric, then verify its prosody. */
 function lyricsTool(ctx, options, writing, helpers) {
   return {
@@ -528,7 +533,7 @@ function lyricsTool(ctx, options, writing, helpers) {
         '| --- | --- | --- | --- | --- | --- |',
         ...analysis.morae.map(
           (line) =>
-            `| ${line.index} | ${line.section} | ${line.count} | ${line.rhyme} | ${line.text.replace(/\|/gu, '\\|')} | ${(line.reading ?? '').replace(/\|/gu, '\\|')} |`,
+            `| ${line.index} | ${line.section} | ${line.count} | ${line.rhyme} | ${escapeTableCell(line.text)} | ${escapeTableCell(line.reading ?? '')} |`,
         ),
         '',
         analysis.warnings.length === 0 ? 'No prosody warnings.' : '## Warnings\n\n' + analysis.warnings.map((warning) => `- ${warning}`).join('\n'),

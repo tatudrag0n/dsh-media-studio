@@ -509,7 +509,7 @@ function resolveOptions(config) {
 /** Keep a configured output directory relative and inside the Session cwd. */
 export function safeRelativeDir(value) {
   const text = nonEmpty(value) ?? DEFAULT_OUTPUT_DIR;
-  const normalized = text.replace(/[\\/]+/gu, '/').replace(/^\.\//u, '').replace(/\/+$/u, '');
+  const normalized = trimTrailingSlashes(text.replace(/[\\/]+/gu, '/').replace(/^\.\//u, ''));
   if (normalized === '' || normalized.startsWith('/') || /^[A-Za-z]:/u.test(normalized)
     || normalized.split('/').some((part) => part === '..')) {
     return DEFAULT_OUTPUT_DIR;
@@ -532,9 +532,16 @@ function pick(value, allowed, fallback) {
   return typeof value === 'string' && allowed.includes(value) ? value : fallback;
 }
 
+/** Strip trailing slashes without a backtracking regex (linear scan). */
+function trimTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 /** Strip a trailing slash from an endpoint base URL. */
 function trimSlash(value) {
-  return value.replace(/\/+$/u, '');
+  return trimTrailingSlashes(value);
 }
 
 /** A short BCP 47-style language hint, or undefined. */
@@ -3242,9 +3249,13 @@ function respond(handler) {
     try {
       return await handler(request);
     } catch (cause) {
-      const status = typeof cause?.status === 'number' ? cause.status : 500;
-      const message = messageOf(cause);
-      return jsonResponse({ error: { code: typeof cause?.code === 'string' ? cause.code : 'MEDIA_STUDIO_ERROR', message } }, status);
+      // Only errors this module tagged with httpError carry a message meant
+      // for the panel. Anything else (including stack traces) stays server-side.
+      const tagged = cause instanceof Error && typeof cause.status === 'number';
+      const status = tagged ? cause.status : 500;
+      const message = tagged ? cause.message : '内部エラーが発生しました。';
+      const code = tagged && typeof cause.code === 'string' ? cause.code : 'MEDIA_STUDIO_ERROR';
+      return jsonResponse({ error: { code, message } }, status);
     }
   };
 }
@@ -3551,15 +3562,11 @@ function truncate(text, limit) {
   return value.length <= limit ? value : `${value.slice(0, Math.max(0, limit - 1))}…`;
 }
 
-/** Extracted message from an unknown thrown value. */
+/** Extracted message from an unknown thrown value (never a stack trace). */
 function messageOf(value) {
   if (value instanceof Error) return value.message;
   if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
+  return '不明なエラー';
 }
 
 // #endregion

@@ -1474,7 +1474,12 @@ export function timestamp(date = new Date()) {
 export function safeStem(value, fallback = 'cad') {
   const text = String(value ?? '').trim();
   if (text === '') return fallback;
-  const cleaned = text.replace(/[\\/:*?"<>|\s]+/gu, '-').replace(/^-+|-+$/gu, '');
+  const replaced = text.replace(/[\\/:*?"<>|\s]+/gu, '-');
+  let start = 0;
+  while (start < replaced.length && replaced[start] === '-') start += 1;
+  let end = replaced.length;
+  while (end > start && replaced[end - 1] === '-') end -= 1;
+  const cleaned = replaced.slice(start, end);
   return cleaned === '' ? fallback : cleaned.slice(0, 60);
 }
 

@@ -111,9 +111,9 @@ const COMMAND_PATTERNS = [
 
 /** Read a duration in the text as seconds. */
 function readDuration(text) {
-  const seconds = /(?<value>\d+(?:\.\d+)?)\s*(秒|s\b|sec(?:onds?)?)/iu.exec(text);
+  const seconds = /(?<![\d.])(?<value>\d{1,9}(?:\.\d{1,9})?)\s{0,20}(秒|s\b|sec(?:onds?)?)/iu.exec(text);
   if (seconds !== null) return Number(seconds.groups.value);
-  const minutes = /(?<value>\d+(?:\.\d+)?)\s*(分|min(?:utes?)?)/iu.exec(text);
+  const minutes = /(?<![\d.])(?<value>\d{1,9}(?:\.\d{1,9})?)\s{0,20}(分|min(?:utes?)?)/iu.exec(text);
   if (minutes !== null) return Number(minutes.groups.value) * 60;
   return undefined;
 }
@@ -164,7 +164,7 @@ export function readLanguage(text) {
 
 /** Read simple label/number pairs, so a chart can be described in prose. */
 function readChartData(text) {
-  const pairs = [...text.matchAll(/(?<label>[^\s,、:：0-9]{1,20})\s*[:：=]?\s*(?<value>-?\d+(?:\.\d+)?)/gu)];
+  const pairs = [...text.matchAll(/(?<label>[^\s,、:：0-9]{1,20})(?:\s*[:：=]\s*|\s+)?(?<value>-?\d{1,15}(?:\.\d{1,15})?)(?![\d.])/gu)];
   if (pairs.length < 2) return undefined;
   return { labels: pairs.map((match) => match.groups.label), values: pairs.map((match) => Number(match.groups.value)) };
 }
@@ -202,7 +202,7 @@ function readQuoted(text) {
 function extractSubject(text, capability, nounIndex) {
   const cleaned = (value) =>
     value
-      .replace(/\d+(?:\.\d+)?\s*(秒|s\b|sec(?:onds?)?|分|min(?:utes?)?)/giu, ' ')
+      .replace(/(?<![\d.])\d{1,9}(?:\.\d{1,9})?\s{0,20}(秒|s\b|sec(?:onds?)?|分|min(?:utes?)?)/giu, ' ')
       .replace(/\d{2,3}\s*(?:bpm|テンポ)/giu, ' ')
       .replace(FORMAT_WORDS, ' ')
       .replace(/^(この|その|あの|ちょっと|少し|とりあえず|まず)/u, ' ')

@@ -1256,25 +1256,103 @@ export function serializeH2Song(arrangement) {
  */
 export function checkXmlBalance(text) {
   const source = String(text ?? '');
-  const pattern = /<([!?/]?)([A-Za-z_][\w.:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/gu;
   const stack = [];
   let tags = 0;
-  let match;
-  while ((match = pattern.exec(source)) !== null) {
-    const prefix = match[1];
-    const name = match[2];
-    const selfClosing = match[4];
+  let cursor = 0;
+  while (cursor < source.length) {
+    const open = source.indexOf('<', cursor);
+    if (open === -1) break;
+    let index = open + 1;
+    let prefix = '';
+    if (source[index] === '!' || source[index] === '?' || source[index] === '/') {
+      prefix = source[index];
+      index += 1;
+    }
+    if (!/[A-Za-z_]/u.test(source[index] ?? '')) {
+      cursor = open + 1;
+      continue;
+    }
+    const nameStart = index;
+    index += 1;
+    while (index < source.length && /[\w.:-]/u.test(source[index])) index += 1;
+    const name = source.slice(nameStart, index);
+    const tagEnd = xmlTagEnd(source, index);
+    if (tagEnd === -1) break;
+    cursor = tagEnd + 1;
     if (prefix === '!' || prefix === '?') continue;
     tags += 1;
     if (prefix === '/') {
       const top = stack.pop();
       if (top !== name) return { ok: false, error: `閉じタグ ${name} が ${top ?? '(なし)'} と一致しません。`, tags };
-    } else if (selfClosing !== '/') {
+    } else if (source[tagEnd - 1] !== '/') {
       stack.push(name);
     }
   }
   if (stack.length > 0) return { ok: false, error: `閉じていないタグ: ${stack.join(', ')}`, tags };
   return { ok: true, error: '', tags };
+}
+
+/** Index of the `>` ending a tag, skipping quoted attribute values, or -1. Linear scan. */
+function xmlTagEnd(source, start) {
+  let quote = '';
+  for (let index = start; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote !== '') {
+      if (character === quote) quote = '';
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '>') {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Every `<tag ...>body</tag>` block for an opening-tag pattern, as
+ * `[whole, ...groups, body]` rows. The body is found with `indexOf`, so a
+ * run of unclosed opening tags cannot make the scan quadratic the way a
+ * lazy `([\s\S]*?)</tag>` capture does.
+ */
+function tagBlocks(source, openPattern, closeTag) {
+  const blocks = [];
+  const pattern = new RegExp(openPattern.source, 'gu');
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    const bodyStart = pattern.lastIndex;
+    const closeStart = source.indexOf(closeTag, bodyStart);
+    if (closeStart === -1) break;
+    blocks.push([...match, source.slice(bodyStart, closeStart)]);
+    pattern.lastIndex = closeStart + closeTag.length;
+  }
+  return blocks;
+}
+
+/** The body of the first `<tag>...</tag>`, or ''. */
+function firstTagBody(source, tag) {
+  return tagBlocks(source, new RegExp(`<${tag}>`, 'u'), `</${tag}>`)[0]?.at(-1) ?? '';
+}
+
+/** LMMS `<pattern ... name="...">body</pattern>` blocks as `[whole, name, body]` rows. */
+function patternBlocks(source) {
+  const blocks = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    const open = source.indexOf('<pattern', cursor);
+    if (open === -1) break;
+    const tagEnd = xmlTagEnd(source, open + '<pattern'.length);
+    if (tagEnd === -1) break;
+    const name = /name="([^"]*)"/u.exec(source.slice(open, tagEnd + 1))?.[1];
+    if (name === undefined) {
+      cursor = tagEnd + 1;
+      continue;
+    }
+    const closeStart = source.indexOf('</pattern>', tagEnd + 1);
+    if (closeStart === -1) break;
+    blocks.push([source.slice(open, closeStart + '</pattern>'.length), name, source.slice(tagEnd + 1, closeStart)]);
+    cursor = closeStart + '</pattern>'.length;
+  }
+  return blocks;
 }
 
 /** 書き出した MusicXML を読み戻して要約する。 */
@@ -1284,30 +1362,30 @@ export function parseMusicXml(text) {
   if (!balance.ok) throw new Error(`MusicXML の XML が壊れています: ${balance.error}`);
   if (!source.includes('<score-partwise')) throw new Error('MusicXML ではありません (score-partwise がありません)。');
 
-  const title = source.match(/<work-title>([\s\S]*?)<\/work-title>/u)?.[1] ?? '';
+  const title = firstTagBody(source, 'work-title');
   const programs = new Map();
-  for (const match of source.matchAll(/<score-part id="([^"]+)">([\s\S]*?)<\/score-part>/gu)) {
+  for (const match of tagBlocks(source, /<score-part id="([^"]+)">/u, '</score-part>')) {
     const id = match[1];
     const body = match[2];
     programs.set(id, {
-      name: unescapeXml(body.match(/<part-name>([\s\S]*?)<\/part-name>/u)?.[1] ?? ''),
+      name: unescapeXml(firstTagBody(body, 'part-name')),
       channel: Number(body.match(/<midi-channel>(\d+)<\/midi-channel>/u)?.[1] ?? '1'),
       program: Number(body.match(/<midi-program>(\d+)<\/midi-program>/u)?.[1] ?? '1'),
-      instrumentName: unescapeXml(body.match(/<instrument-name>([\s\S]*?)<\/instrument-name>/u)?.[1] ?? ''),
+      instrumentName: unescapeXml(firstTagBody(body, 'instrument-name')),
     });
   }
 
   const parts = [];
-  for (const match of source.matchAll(/<part id="([^"]+)">([\s\S]*?)<\/part>/gu)) {
+  for (const match of tagBlocks(source, /<part id="([^"]+)">/u, '</part>')) {
     const id = match[1];
     const body = match[2];
-    const measures = [...body.matchAll(/<measure number="(\d+)">([\s\S]*?)<\/measure>/gu)];
+    const measures = tagBlocks(body, /<measure number="(\d+)">/u, '</measure>');
     let noteCount = 0;
     let chordCount = 0;
     let restCount = 0;
     let divisions = 0;
     for (const measure of measures) {
-      for (const note of measure[2].matchAll(/<note>([\s\S]*?)<\/note>/gu)) {
+      for (const note of tagBlocks(measure[2], /<note>/u, '</note>')) {
         if (note[1].includes('<rest/>')) restCount += 1;
         else noteCount += 1;
         if (note[1].includes('<chord/>')) chordCount += 1;
@@ -1350,9 +1428,9 @@ export function parseMmp(text) {
   if (!balance.ok) throw new Error(`mmp の XML が壊れています: ${balance.error}`);
   if (!source.includes('<lmms-project')) throw new Error('mmp ではありません (lmms-project がありません)。');
   const tracks = [];
-  for (const match of source.matchAll(/<track type="([^"]+)">([\s\S]*?)<\/track>/gu)) {
+  for (const match of tagBlocks(source, /<track type="([^"]+)">/u, '</track>')) {
     const body = match[2];
-    const patterns = [...body.matchAll(/<pattern[^>]*name="([^"]*)"[^>]*>([\s\S]*?)<\/pattern>/gu)];
+    const patterns = patternBlocks(body);
     let notes = 0;
     let maxKey = 0;
     let minKey = 127;
@@ -1392,16 +1470,15 @@ export function parseH2Song(text) {
   const balance = checkXmlBalance(source);
   if (!balance.ok) throw new Error(`h2song の XML が壊れています: ${balance.error}`);
   if (!source.includes('<hydrogen_song')) throw new Error('h2song ではありません (hydrogen_song がありません)。');
-  const instruments = [...(source.match(/<instrumentList>([\s\S]*?)<\/instrumentList>/u)?.[1] ?? '')
-    .matchAll(/<instrument>([\s\S]*?)<\/instrument>/gu)].map((match) => ({
+  const instruments = tagBlocks(firstTagBody(source, 'instrumentList'), /<instrument>/u, '</instrument>').map((match) => ({
     id: Number(match[1].match(/<id>(\d+)<\/id>/u)?.[1] ?? '0'),
-    name: unescapeXml(match[1].match(/<name>([\s\S]*?)<\/name>/u)?.[1] ?? ''),
+    name: unescapeXml(firstTagBody(match[1], 'name')),
     midiNote: Number(match[1].match(/<midiNote>(\d+)<\/midiNote>/u)?.[1] ?? '36'),
   }));
   const patterns = [];
-  for (const match of source.matchAll(/<pattern>([\s\S]*?)<\/pattern>/gu)) {
+  for (const match of tagBlocks(source, /<pattern>/u, '</pattern>')) {
     const size = Number(match[1].match(/<size>(\d+)<\/size>/u)?.[1] ?? '0');
-    const notes = [...match[1].matchAll(/<note>([\s\S]*?)<\/note>/gu)].map((note) => ({
+    const notes = tagBlocks(match[1], /<note>/u, '</note>').map((note) => ({
       position: Number(note[1].match(/<position>(\d+)<\/position>/u)?.[1] ?? '0'),
       instrument: Number(note[1].match(/<instrument>(\d+)<\/instrument>/u)?.[1] ?? '0'),
       velocity: Number(note[1].match(/<velocity>([\d.]+)<\/velocity>/u)?.[1] ?? '1'),
@@ -1410,7 +1487,7 @@ export function parseH2Song(text) {
   }
   return {
     bpm: Number(source.match(/<bpm>([\d.]+)<\/bpm>/u)?.[1] ?? '0'),
-    name: unescapeXml(source.match(/<name>([\s\S]*?)<\/name>/u)?.[1] ?? ''),
+    name: unescapeXml(firstTagBody(source, 'name')),
     instruments,
     patterns,
     patternCount: patterns.length,

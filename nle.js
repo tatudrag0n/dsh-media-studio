@@ -179,10 +179,9 @@ export function escapeXml(value) {
  * in single quotes by the caller.
  */
 export function escapeFilterPath(value) {
-  return String(value ?? '')
-    .replace(/\\/gu, '/')
-    .replace(/:/gu, '\\:')
-    .replace(/'/gu, "\\'");
+  // One pass: backslashes become slashes, ':' and "'" gain a backslash escape.
+  // The introduced escapes are never re-processed, so nothing is double-escaped.
+  return String(value ?? '').replace(/[\\:']/gu, (character) => (character === '\\' ? '/' : `\\${character}`));
 }
 
 /** Convert an absolute path to a `file:///C:/...` URL. */
