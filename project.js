@@ -130,7 +130,7 @@ export function parseYamlSubset(text, options = {}) {
         source: line,
       });
     }
-    const body = line.slice(leading.length).replace(/\s+$/u, '');
+    const body = line.slice(leading.length).trimEnd();
     if (body === '' || body.startsWith('#')) continue;
     if (leading.length === 0 && body === '---') {
       if (sawStartMarker || entries.length > 0) {
@@ -883,6 +883,13 @@ export function parseProject(text, options = {}) {
   return { ...document, container: 'text' };
 }
 
+/** Strip trailing slashes without a backtracking regex (linear scan). */
+function trimTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 /**
  * Check and normalise a parsed project.
  *
@@ -920,7 +927,7 @@ export function normalizeProject(raw, options = {}) {
   let outputDir = '';
   if (raw.outputDir !== undefined && raw.outputDir !== null) {
     if (typeof raw.outputDir !== 'string') fail('outputDir は文字列で書いてください。', { code: 'PROJECT_SHAPE' });
-    const normalized = raw.outputDir.trim().replace(/[\\/]+/gu, '/').replace(/^\.\//u, '').replace(/\/+$/u, '');
+    const normalized = trimTrailingSlashes(raw.outputDir.trim().replace(/[\\/]+/gu, '/').replace(/^\.\//u, ''));
     if (normalized === '' || normalized.startsWith('/') || /^[A-Za-z]:/u.test(normalized) || normalized.split('/').includes('..')) {
       fail(`outputDir「${raw.outputDir}」は使えません。セッションの中の相対パス（例: media-studio/pv）を書いてください。`, { code: 'PROJECT_SHAPE' });
     }

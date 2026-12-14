@@ -490,7 +490,7 @@ export async function comfyUiVideo(options, input) {
     image: String(input.imagePath ?? ''),
   };
   const workflow = fillPlaceholders(template, values);
-  const base = options.video.baseURL.replace(/\/+$/u, '');
+  const base = trimTrailingSlashes(options.video.baseURL);
 
   if (input.imageBytes !== undefined && input.imageBytes !== null) {
     values.image = await uploadComfyImage(base, input.imageBytes, options.video.timeoutMs, input.signal);
@@ -499,6 +499,13 @@ export async function comfyUiVideo(options, input) {
   }
 
   return await runComfyWorkflow(base, workflow, options, input);
+}
+
+/** Strip trailing slashes without a backtracking regex (linear scan). */
+function trimTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
 }
 
 /** Upload one picture to a ComfyUI server and return the stored file name. */

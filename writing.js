@@ -1379,7 +1379,6 @@ export function normalizeJapaneseTypography(text) {
   out = out.replace(/[!！]/gu, '！').replace(/[?？]/gu, '？');
   out = out.replace(/([！？]+)[ \t]+/gu, '$1\u3000');
   out = out.replace(/([！？]+)(?![！？\s」』）\n])/gu, '$1\u3000');
-  out = out.replace(/！？/gu, '！？');
   // Collapse runs of blank lines and trim trailing spaces.
   out = out.split('\n').map((line) => line.replace(/[ \t\u3000]+$/u, '')).join('\n');
   out = out.replace(/\n{3,}/gu, '\n\n');
@@ -1420,7 +1419,7 @@ function hangProhibitedLineStarts(text) {
  */
 export function extractJson(text) {
   if (typeof text !== 'string') return undefined;
-  const fenced = /```(?:json)?\s*\n?(?<body>[\s\S]*?)```/u.exec(text)?.groups?.body;
+  const fenced = fencedBody(text);
   const candidate = fenced !== undefined ? fenced : text;
   for (let start = 0; start < candidate.length; start += 1) {
     const opening = candidate[start];
@@ -1434,6 +1433,17 @@ export function extractJson(text) {
     }
   }
   return undefined;
+}
+
+/** The body of the first ``` fence (optional `json` tag), or undefined. Linear scan. */
+function fencedBody(text) {
+  const open = text.indexOf('```');
+  if (open === -1) return undefined;
+  let start = open + 3;
+  if (text.startsWith('json', start)) start += 4;
+  while (start < text.length && /\s/u.test(text[start])) start += 1;
+  const close = text.indexOf('```', start);
+  return close === -1 ? undefined : text.slice(start, close);
 }
 
 /** Index of the bracket that closes the one at `start`, or -1. */
